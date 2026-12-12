@@ -13,9 +13,25 @@ Deno.serve(async(req)=>{
  if(req.method!=='POST')return Response.json({error:'POST only'},{status:405});
  const authorized=await equal(req.headers.get('apikey')||'',secret)||await equal(req.headers.get('authorization')||'',legacy?'Bearer '+legacy:'');
  if(!service||!authorized)return Response.json({error:'Unauthorized'},{status:401});
- const key=env('PRICE_BAROMETER_API_KEY');
+ const key=env('PRICE_BAROMETER_API_KEY').trim();
  if(!key)return Response.json({error:'Price API key missing'},{status:503});
  const day=new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Sofia',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
+ const body=await req.json().catch(()=>({}));
+ if(body?.action==='diagnose'){
+  if(!key.startsWith('pb_')||key.includes('...')||/\s/.test(key))return Response.json({error:'Invalid Price Barometer key format'},{status:400});
+  // Claim the single reserved diagnostic request atomically after the original 401.
+  const path='nutrisave_price_sync_runs?run_day=eq.'+day+'&status=eq.failed&details->>error=eq.Price%20API%20HTTP%20401';
+  const claim=await fetch(env('SUPABASE_URL')+'/rest/v1/'+path,{method:'PATCH',headers:{apikey:service,...(secret?{}:{Authorization:'Bearer '+service}),'Content-Type':'application/json',Prefer:'return=representation'},body:JSON.stringify({status:'running',details:{diagnostic:'started'},finished_at:null})});
+  if(!claim.ok||!(await claim.json()).length)return Response.json({error:'Diagnostic already used or no eligible failed run'},{status:409});
+  let result:any;
+  try{
+   const r=await fetch('https://prices.alexandergekov.com/api/v1/products?only_valid=true&limit=1&page=1',{headers:{Authorization:'Bearer '+key,Accept:'application/json'},redirect:'error',signal:AbortSignal.timeout(10000)});
+   if(!r.ok)result={diagnostic:'failed',price_api_status:r.status};
+   else{const j=await r.json();result={diagnostic:Array.isArray(j.data)&&Number.isInteger(j.meta?.total)?'ok':'invalid_response',price_api_status:r.status,total:j.meta?.total??null};}
+  }catch{result={diagnostic:'network_error'};}
+  const saved=await db('nutrisave_price_sync_runs?run_day=eq.'+day,'PATCH',{status:'failed',details:result,finished_at:new Date().toISOString()});
+  return Response.json({...result,recorded:saved.ok},{status:result.diagnostic==='ok'&&saved.ok?200:502});
+ }
  const lock=await db('nutrisave_price_sync_runs','POST',{run_day:day});
  if(!lock.ok)return Response.json({error:lock.status===409?'Already attempted today':'Cannot register run'},{status:lock.status===409?409:502});
  const finish=async(status:string,details:unknown)=>{const r=await db('nutrisave_price_sync_runs?run_day=eq.'+day,'PATCH',{status,details,finished_at:new Date().toISOString()});if(!r.ok)throw Error('Cannot update run status');};
