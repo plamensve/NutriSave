@@ -1,11 +1,13 @@
 import { STORES,targets,normalizePlan } from './core.mjs';
 const originAllowed=(o:string)=>o==='https://plamensve.github.io'||/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(o);
 const env=(k:string)=>Deno.env.get(k)||'';
-const dburl=env('SUPABASE_URL'),service=env('SUPABASE_SERVICE_ROLE_KEY');
+const dburl=env('SUPABASE_URL');
+let modern='';try{const k=JSON.parse(env('SUPABASE_SECRET_KEYS')||'{}');if(typeof k.default==='string'&&k.default.startsWith('sb_secret_'))modern=k.default;}catch{}
+const service=modern||env('SUPABASE_SERVICE_ROLE_KEY');
 class Fail extends Error{status:number;constructor(status:number,msg:string){super(msg);this.status=status;}}
 async function equal(a:string,b:string){const enc=new TextEncoder();const x=new Uint8Array(await crypto.subtle.digest('SHA-256',enc.encode(a))),y=new Uint8Array(await crypto.subtle.digest('SHA-256',enc.encode(b)));let d=0;for(let i=0;i<x.length;i++)d|=x[i]^y[i];return d===0;}
 async function db(path:string,method='GET',body?:unknown){
- const r=await fetch(dburl+'/rest/v1/'+path,{method,headers:{apikey:service,Authorization:'Bearer '+service,'Content-Type':'application/json',Prefer:'return=representation'},body:body===undefined?undefined:JSON.stringify(body)});
+ const r=await fetch(dburl+'/rest/v1/'+path,{method,headers:{apikey:service,...(modern?{}:{Authorization:'Bearer '+service}),'Content-Type':'application/json',Prefer:'return=representation'},body:body===undefined?undefined:JSON.stringify(body)});
  if(!r.ok)throw new Fail(502,'Database request failed: '+r.status);return r.status===204?null:await r.json();
 }
 async function quota(kind:string){if(await db('rpc/nutrisave_take_quota','POST',{p_kind:kind})!==true)throw new Fail(429,'Daily AI quota exhausted');}
@@ -36,7 +38,7 @@ async function menu(p:any,offers:any[]){
  const data=extract(r);let plan;try{plan=normalizePlan(data,offers,{...p,require_offers:true})}catch(e){throw new Fail(502,'Plan validation failed: '+(e as Error).message);}
  return {plan,usage:r.usage};
 }
-function storageHeaders(){return {apikey:service,Authorization:'Bearer '+service};}
+function storageHeaders(){return {apikey:service,...(modern?{}:{Authorization:'Bearer '+service})};}
 async function signed(path:string){const r=await fetch(dburl+'/storage/v1/object/sign/nutrisave-recipes/'+path,{method:'POST',headers:{...storageHeaders(),'Content-Type':'application/json'},body:JSON.stringify({expiresIn:3600})});if(!r.ok)return null;const j=await r.json();return j.signedURL?dburl+'/storage/v1'+j.signedURL:null;}
 function uuid(s:unknown){if(typeof s!=='string'||!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(s))throw new Fail(400,'Invalid ID');return s;}
 async function getPlan(id:unknown){const rows=await db('nutrisave_plans?id=eq.'+uuid(id)+'&select=*');if(!rows?.length)throw new Fail(404,'Plan not found');return rows[0];}
@@ -61,7 +63,7 @@ Deno.serve(async(req:Request)=>{
  const token=env('NUTRISAVE_TEST_TOKEN');if(token.length<32||!service)throw new Fail(503,'Personal test access is not configured');
  const provided=req.headers.get('x-nutrisave-token')||'';if(provided.length>512||!await equal(provided,token))throw new Fail(401,'Invalid personal test token');
  const raw=await req.text();if(raw.length>16000)throw new Fail(413,'Request too large');let b;try{b=JSON.parse(raw)}catch{throw new Fail(400,'Invalid JSON');}
- if(b.action==='status')return send({ready:!!env('OPENAI_API_KEY'),market:'BG',limits:{research:2,menus:2,images:8}});
+ if(b.action==='status')return send({ready:!!env('OPENAI_API_KEY'),market:'BG',limits:{research:null,menus:20,images:8}});
  if(b.action==='history')return send({plans:await db('nutrisave_plans?select=id,created_at,week_start,locale&order=created_at.desc&limit=30')});
  if(b.action==='load')return send(await getPlan(b.id));
  if(b.action==='delete'){await db('nutrisave_plans?id=eq.'+uuid(b.id),'DELETE');return send({ok:true});}
