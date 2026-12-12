@@ -1,4 +1,4 @@
-import {fetchCatalog} from './catalog.mjs';
+import {normalizeProduct,BASE} from './catalog.mjs';
 const env=(k:string)=>Deno.env.get(k)||'';
 const legacy=env('SUPABASE_SERVICE_ROLE_KEY');
 let secret='';
@@ -17,10 +17,12 @@ Deno.serve(async(req)=>{
  if(!key)return Response.json({error:'Price API key missing'},{status:503});
  const day=new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Sofia',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
  const body=await req.json().catch(()=>({}));
+ // Legacy failed bulk imports have unknown request usage; do not unlock them automatically.
+ if(body?.action==='diagnose'||body?.action==='import')return Response.json({error:'Manual retry disabled; use a new daily run after quota reset'},{status:409});
  if(body?.action==='diagnose'){
   if(!key.startsWith('pb_')||key.includes('...')||/\s/.test(key))return Response.json({error:'Invalid Price Barometer key format'},{status:400});
   // Claim the single reserved diagnostic request atomically after the original 401.
-  const path='nutrisave_price_sync_runs?run_day=eq.'+day+'&status=eq.failed&details->>error=eq.Price%20API%20HTTP%20401';
+  const path='nutrisave_price_sync_runs?run_day=eq.'+day+'&status=eq.failed&details->>error=eq.Price%20API%20HTTP%20401&details->>requests=is.null';
   const claim=await fetch(env('SUPABASE_URL')+'/rest/v1/'+path,{method:'PATCH',headers:{apikey:service,...(secret?{}:{Authorization:'Bearer '+service}),'Content-Type':'application/json',Prefer:'return=representation'},body:JSON.stringify({status:'running',details:{diagnostic:'started'},finished_at:null})});
   if(!claim.ok||!(await claim.json()).length)return Response.json({error:'Diagnostic already used or no eligible failed run'},{status:409});
   let result:any;
@@ -40,12 +42,30 @@ Deno.serve(async(req)=>{
  if(!lock.ok)return Response.json({error:lock.status===409?'Already attempted today':'Cannot register run'},{status:lock.status===409?409:502});
  }
  const finish=async(status:string,details:unknown)=>{const r=await db('nutrisave_price_sync_runs?run_day=eq.'+day,'PATCH',{status,details,finished_at:new Date().toISOString()});if(!r.ok)throw Error('Cannot update run status');};
+ let requests=0,savedPages=0,count=0,priced=0,page=1,totalPages=1;
+ const progress=()=>({requests,saved_pages:savedPages,count,priced_weighted:priced,total_pages:totalPages,next_page:page});
  try{
-  const c=await fetchCatalog(key);
-  const details={count:c.products.length,requests:c.requests,total_pages:c.totalPages,next_page:c.complete?null:c.requests+1,priced_weighted:c.products.filter((p:any)=>p.price_cents>0&&p.pack_g>0).length};
-  const r=await db('nutrisave_catalog_snapshots','POST',{request_count:c.requests,total_pages:c.totalPages,complete:c.complete,products:c.products});
-  if(!r.ok)throw Error('Snapshot write failed');
-  await finish(c.complete?'complete':'partial',details);
-  return Response.json({...details,complete:c.complete});
- }catch(e){const msg=e instanceof Error?e.message:'Unknown error';await finish('failed',{error:msg}).catch(()=>{});return Response.json({error:msg},{status:502});}
+  for(page=1;page<=Math.min(totalPages,48);page++){
+   requests++;
+   const checkpoint=await db('nutrisave_price_sync_runs?run_day=eq.'+day,'PATCH',{details:progress()});
+   if(!checkpoint.ok)throw Error('Request checkpoint failed');
+   const url=BASE+'/products?only_valid=true&limit=20&page='+page;
+   const response=await fetch(url,{headers:{Authorization:'Bearer '+key,Accept:'application/json'},redirect:'error',signal:AbortSignal.timeout(10000)});
+   if(!response.ok)throw Error('Price API HTTP '+response.status);
+   const payload=await response.json();
+   if(!Array.isArray(payload.data)||!Number.isInteger(payload.meta?.total_pages)||payload.meta.total_pages<0)throw Error('Invalid API response');
+   if(page===1)totalPages=payload.meta.total_pages;
+   else if(totalPages!==payload.meta.total_pages)throw Error('Catalog changed during pagination');
+   const products=[...new Map(payload.data.map(normalizeProduct).filter(Boolean).map((p:any)=>[p.source_id,p])).values()];
+   const write=await db('nutrisave_catalog_snapshots','POST',{request_count:1,total_pages:totalPages,complete:false,products});
+   if(!write.ok)throw Error('Page write failed');
+   savedPages++;count+=products.length;priced+=products.filter((p:any)=>p.price_cents>0&&p.pack_g>0).length;
+   const checkpoint2=await db('nutrisave_price_sync_runs?run_day=eq.'+day,'PATCH',{details:{...progress(),next_page:page+1}});
+   if(!checkpoint2.ok)throw Error('Save checkpoint failed');
+  }
+  const complete=page>totalPages;
+  const details={...progress(),next_page:complete?null:page,complete};
+  await finish(complete?'complete':'partial',details);
+  return Response.json(details);
+ }catch(e){const msg=e instanceof Error?e.message:'Unknown error';const details={...progress(),error:msg,failed_page:page};await finish(savedPages?'partial':'failed',details).catch(()=>{});return Response.json(details,{status:502});}
 });
