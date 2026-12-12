@@ -1,13 +1,18 @@
 import {fetchCatalog} from './catalog.mjs';
 const env=(k:string)=>Deno.env.get(k)||'';
-const service=env('SUPABASE_SERVICE_ROLE_KEY');
+const legacy=env('SUPABASE_SERVICE_ROLE_KEY');
+let secret='';
+try{const k=JSON.parse(env('SUPABASE_SECRET_KEYS')||'{}');if(typeof k.default==='string'&&k.default.startsWith('sb_secret_'))secret=k.default;}catch{}
+const service=secret||legacy;
+async function equal(a:string,b:string){if(!a||!b||a.length>4096)return false;const e=new TextEncoder();const x=new Uint8Array(await crypto.subtle.digest('SHA-256',e.encode(a))),y=new Uint8Array(await crypto.subtle.digest('SHA-256',e.encode(b)));let d=0;for(let i=0;i<x.length;i++)d|=x[i]^y[i];return d===0;}
 async function db(path:string,method:string,body:unknown){
- const r=await fetch(env('SUPABASE_URL')+'/rest/v1/'+path,{method,headers:{apikey:service,Authorization:'Bearer '+service,'Content-Type':'application/json',Prefer:'return=minimal'},body:JSON.stringify(body)});
+ const r=await fetch(env('SUPABASE_URL')+'/rest/v1/'+path,{method,headers:{apikey:service,...(secret?{}:{Authorization:'Bearer '+service}),'Content-Type':'application/json',Prefer:'return=minimal'},body:JSON.stringify(body)});
  return r;
 }
 Deno.serve(async(req)=>{
  if(req.method!=='POST')return Response.json({error:'POST only'},{status:405});
- if(!service||req.headers.get('authorization')!=='Bearer '+service)return Response.json({error:'Unauthorized'},{status:401});
+ const authorized=await equal(req.headers.get('apikey')||'',secret)||await equal(req.headers.get('authorization')||'',legacy?'Bearer '+legacy:'');
+ if(!service||!authorized)return Response.json({error:'Unauthorized'},{status:401});
  const key=env('PRICE_BAROMETER_API_KEY');
  if(!key)return Response.json({error:'Price API key missing'},{status:503});
  const day=new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Sofia',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
