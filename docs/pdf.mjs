@@ -1,0 +1,35 @@
+// A4 browser-generated PDF with Cyrillic/Romanian system fonts rendered to canvas.
+const bytes=s=>new TextEncoder().encode(s);
+export function jpegPagesToPDF(pages){
+ if(!pages.length)throw Error('No pages');
+ const chunks=[],offsets=[0];let cursor=0;
+ const add=x=>{const a=typeof x==='string'?bytes(x):x;chunks.push(a);cursor+=a.length};
+ const obj=(id,body)=>{offsets[id]=cursor;add(id+' 0 obj\n');for(const x of body)add(x);add('\nendobj\n')};
+ add('%PDF-1.4\n%');add(new Uint8Array([226,227,207,211,10]));
+ obj(1,['<< /Type /Catalog /Pages 2 0 R >>']);obj(2,['<< /Type /Pages /Count '+pages.length+' /Kids [ '+pages.map((_,i)=>(3+i*3)+' 0 R').join(' ')+' ] >>']);
+ pages.forEach((p,i)=>{const a=3+i*3,b=a+1,c=a+2,stream='q\n595.28 0 0 841.89 0 0 cm\n/Im0 Do\nQ\n';obj(a,['<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595.28 841.89] /Resources << /XObject << /Im0 '+b+' 0 R >> >> /Contents '+c+' 0 R >>']);obj(b,['<< /Type /XObject /Subtype /Image /Width '+p.width+' /Height '+p.height+' /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length '+p.bytes.length+' >>\nstream\n',p.bytes,'\nendstream']);obj(c,['<< /Length '+bytes(stream).length+' >>\nstream\n',stream,'endstream']);});
+ const xref=cursor;add('xref\n0 '+offsets.length+'\n0000000000 65535 f \n');for(let i=1;i<offsets.length;i++)add(String(offsets[i]).padStart(10,'0')+' 00000 n \n');add('trailer\n<< /Size '+offsets.length+' /Root 1 0 R >>\nstartxref\n'+xref+'\n%%EOF\n');return new Blob(chunks,{type:'application/pdf'});
+}
+export async function downloadWeeklyPDF({plan:a,locale,labels:l,demo,images={},recipeCost}){
+ const bg=locale==='bg',tr=(x,y)=>bg?x:y,fmt=x=>x==null?'—':new Intl.NumberFormat(bg?'bg-BG':'ro-RO',{style:'currency',currency:'EUR'}).format(x/100);
+ const W=794,H=1123,M=48,B=1047,S=1.5,navy='#233652',ink='#20283a',muted='#626b7a',accent='#a66b42';
+ let cv,ctx,y,page=0,section='',pages=[];
+ function font(size,weight=400){ctx.font=weight+' '+size+'px Arial, sans-serif'}
+ function wrap(text,max,size,weight){font(size,weight);const out=[];for(const para of String(text??'').split('\n')){let line='';for(const raw of para.split(/\s+/)){let word=raw;if(ctx.measureText(word).width>max){if(line){out.push(line);line=''}let part='';for(const ch of word){if(part&&ctx.measureText(part+ch).width>max){out.push(part);part=''}part+=ch}word=part}const candidate=line?line+' '+word:word;if(line&&ctx.measureText(candidate).width>max){out.push(line);line=word}else line=candidate}out.push(line)}return out}
+ function finish(){if(!cv)return;ctx.fillStyle='#dce0e8';ctx.fillRect(M,1065,W-2*M,1);font(12,600);ctx.fillStyle=muted;ctx.fillText('NutriSave  /  '+a.week_start,M,1090);ctx.textAlign='right';ctx.fillText(String(page),W-M,1090);ctx.textAlign='left';const s=cv.toDataURL('image/jpeg',.88).split(',')[1];pages.push({width:cv.width,height:cv.height,bytes:Uint8Array.from(atob(s),x=>x.charCodeAt(0))});cv=null}
+ function start(title){finish();section=title;page++;cv=document.createElement('canvas');cv.width=Math.round(W*S);cv.height=Math.round(H*S);ctx=cv.getContext('2d',{alpha:false});ctx.scale(S,S);ctx.fillStyle='#fff';ctx.fillRect(0,0,W,H);ctx.fillStyle=navy;ctx.fillRect(0,0,W,90);font(24,800);ctx.fillStyle='#fff';ctx.fillText('NutriSave',M,40);font(13,500);ctx.fillStyle='#f5bd83';ctx.fillText(title,M,65);font(12,600);ctx.textAlign='right';ctx.fillStyle='#fff';ctx.fillText(a.week_start,W-M,40);ctx.textAlign='left';y=116}
+ function ensure(h){if(y+h>B)start(section)}
+ function line(text,{size=16,weight=400,color=ink,gap=5,indent=0}={}){const lh=size*1.35;for(const s of wrap(text,W-2*M-indent,size,weight)){ensure(lh);font(size,weight);ctx.fillStyle=color;ctx.fillText(s,M+indent,y+size);y+=lh}y+=gap}
+ function title(text){ensure(48);y+=9;line(text,{size:23,weight:750,color:navy,gap:11})}
+ function rule(){ensure(16);ctx.fillStyle='#e2e4e9';ctx.fillRect(M,y+5,W-2*M,1);y+=15}
+ function macro(n){line(l.cal+': '+n.kcal+' kcal   ·   '+l.protein+': '+n.protein+' g   ·   '+l.carbs+': '+n.carbs+' g   ·   '+l.fat+': '+n.fat+' g   ·   '+l.fiber+': '+n.fiber+' g',{size:14,color:muted,gap:10})}
+ function imgLoad(url){return new Promise(resolve=>{if(!url)return resolve(null);const im=new Image();im.crossOrigin='anonymous';const timer=setTimeout(()=>resolve(null),5000);im.onload=()=>{clearTimeout(timer);resolve(im)};im.onerror=()=>{clearTimeout(timer);resolve(null)};im.src=url})}
+ start(tr('СЕДМИЧЕН ХРАНИТЕЛЕН ПЛАН','PLAN ALIMENTAR SĂPTĂMÂNAL'));
+ title(l.plan);if(demo)line(l.demoNote,{color:accent,weight:700});line(l.avg,{weight:700});macro(a.avg);line(l.budget+': '+fmt(a.budget*100)+'   ·   '+l.total+': '+fmt(a.known_cost_cents),{weight:700});line(l.missing+': '+a.missing_prices,{size:14,color:muted});for(const w of a.warnings)line(l.warnings[w]||w,{size:14,color:accent});line(l.sourceNote,{size:12,color:muted});rule();
+ for(const [i,d] of a.days.entries()){ensure(72);title(l.longDays[i]);macro(d.nutrition);for(const m of d.meals){const r=a.recipes.find(x=>x.id===m.recipe_id);line(m.slot+' · '+r.title+' — '+r.nutrition.kcal+' kcal / '+r.nutrition.protein+' g '+l.protein.toLowerCase(),{size:15});}rule()}
+ start(tr('СПИСЪК ЗА ПАЗАРУВАНЕ','LISTĂ DE CUMPĂRĂTURI'));
+ title(l.shopping);line(l.total+': '+fmt(a.known_cost_cents),{size:20,weight:750,color:accent});line(l.shoppingNote,{size:13,color:muted});for(const store of [...new Set(a.shopping.map(x=>x.store||l.unknown))]){ensure(76);title(store);for(const x of a.shopping.filter(x=>(x.store||l.unknown)===store)){ensure(110);line(x.name+' — '+fmt(x.cost_cents),{size:16,weight:700});line(l.required+': '+x.required_g+' g'+(x.offer?' · '+x.packs+' '+l.packs+' × '+x.offer.pack_g+' g · '+fmt(x.offer.price_cents)+' / '+l.packs+' · '+l.left+': '+x.remaining_g+' g':''),{size:14});if(x.offer){line(l.valid+': '+x.offer.valid_from+' – '+x.offer.valid_to+(x.offer.loyalty?' · '+l.card:'')+' '+(x.offer.conditions||''),{size:12,color:muted});if(x.offer.url)line(l.source+': '+x.offer.url,{size:11,color:muted})}else line(l.unknown,{size:13,color:accent});rule()}}
+ start(tr('ПЪЛНИ РЕЦЕПТИ','REȚETE COMPLETE'));
+ for(const [idx,r] of a.recipes.entries()){if(idx>0)start(tr('ПЪЛНИ РЕЦЕПТИ','REȚETE COMPLETE'));title((idx+1)+'. '+r.title);line(r.minutes+' '+l.minutes+' · '+tr('1 порция','1 porție')+' · '+l.recipePrice+': '+fmt(recipeCost(r)),{size:14,color:accent,weight:700});macro(r.nutrition);const im=await imgLoad(images[r.id]);if(im){const h=210,w=Math.min(W-2*M,h*im.width/im.height);ensure(h+30);ctx.drawImage(im,M,y,w,h);y+=h+5;line(l.imageNote,{size:11,color:muted})}title(l.ingredients);for(const i of r.ingredients){const p=a.products.find(x=>x.id===i.product_id);line('• '+p.name+' — '+i.grams+' g'+(p.offer?' · '+p.offer.store:''),{size:15})}title(l.steps);for(const [j,s] of r.steps.entries())line((j+1)+'. '+s,{size:15,gap:9});line(l.sourceNote,{size:11,color:muted})}
+ finish();const blob=jpegPagesToPDF(pages),url=URL.createObjectURL(blob),link=document.createElement('a');link.href=url;link.download='NutriSave-'+a.week_start+'-'+locale+'.pdf';document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),60000);return blob;
+}

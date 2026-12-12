@@ -1,4 +1,4 @@
-# NutriSave · Personal MVP 0.1
+# NutriSave · Personal MVP 0.2
 
 Mobile-first responsive website (not a mobile app). Bulgarian and Romanian UI; Bulgarian prices only, EUR. No registration/payment or domain yet. The public GitHub repository contains no secret or personal profile.
 
@@ -18,7 +18,7 @@ Mobile-first responsive website (not a mobile app). Bulgarian and Romanian UI; B
 - The personal profile and weight log are kept in localStorage. Menu history is stored in PostgreSQL and accessible only to the token holder. Do not share token; shared token is not suitable for multiuser production.
 - AI research uses Responses API web_search restricted to znamcenite.bg. It accepts only cited URLs from returned sources, selected retailers, known package mass and date ranges covering the shopping day; unknown costs stay unknown. Source URL presence is not independent proof of price accuracy. Check prices in store, locality, stock and loyalty restrictions.
 - Menu model estimates raw-food nutrient values; deterministic code sums nutrients and rounds whole-package quantities, marks missing prices, daily deviations and over-budget plans. No certified nutrition database or mathematical global optimization yet. For adult nonmedical use only; always check allergens.
-- Each distinct recipe can generate one image on demand; hashed recipes reuse cached WebP in a private bucket. AI images are illustrative. Signed URLs expire. PDF via browser print / Save as PDF.
+- Each distinct recipe can generate one image on demand; hashed recipes reuse cached WebP in a private bucket. AI images are illustrative. Signed URLs expire. Direct A4 PDF download in the browser, including all days, shopping groups, package prices, offer sources, every complete recipe and any already generated images. No paid PDF service. PDF pages are rasterized for Cyrillic/Romanian compatibility; browser print remains available for selectable text.
 - Rate limit: 2 price-research attempts, 2 menu generation attempts and 8 new image attempts per UTC day, atomically in PostgreSQL. Token and image costs still apply. No hard monetary cap; configure OpenAI budgets/limits independently. Search and generation run in separate requests to stay within the 150s Free Edge limit; either call can still time out. Research drafts are private and purged on the next search after one hour. Select Monday as the week start.
 - Secrets are set on Supabase, not in static browser assets or GitHub. `.env.example` is for optional local CLI testing only. Never commit `.env`.
 - Supabase migration must only be applied once; the initial hosted schema has been applied separately. For local Supabase CLI use the repository migration and config.
