@@ -1,0 +1,1 @@
+export const STORE_LOGOS = Object.freeze({Lidl:'https://upload.wikimedia.org/wikipedia/commons/9/91/Lidl-Logo.svg',Kaufland:'https://upload.wikimedia.org/wikipedia/commons/5/5c/KL_standard_pos_frei_S_sRGB.svg',Billa:'https://upload.wikimedia.org/wikipedia/commons/1/1b/Billa_logo.svg',Fantastico:'https://upload.wikimedia.org/wikipedia/commons/8/80/Fantastico_Modern_Logo.png'});
