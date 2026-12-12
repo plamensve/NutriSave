@@ -32,12 +32,17 @@ Deno.serve(async(req)=>{
   const saved=await db('nutrisave_price_sync_runs?run_day=eq.'+day,'PATCH',{status:'failed',details:result,finished_at:new Date().toISOString()});
   return Response.json({...result,recorded:saved.ok},{status:result.diagnostic==='ok'&&saved.ok?200:502});
  }
+ if(body?.action==='import'){
+ const claim=await fetch(env('SUPABASE_URL')+'/rest/v1/nutrisave_price_sync_runs?run_day=eq.'+day+'&status=eq.failed&details->>diagnostic=eq.ok',{method:'PATCH',headers:{apikey:service,...(secret?{}:{Authorization:'Bearer '+service}),'Content-Type':'application/json',Prefer:'return=representation'},body:JSON.stringify({status:'running',details:{import:'started',reserved_requests:48},finished_at:null})});
+ if(!claim.ok||!(await claim.json()).length)return Response.json({error:'Import already attempted or diagnostic missing'},{status:409});
+ }else{
  const lock=await db('nutrisave_price_sync_runs','POST',{run_day:day});
  if(!lock.ok)return Response.json({error:lock.status===409?'Already attempted today':'Cannot register run'},{status:lock.status===409?409:502});
+ }
  const finish=async(status:string,details:unknown)=>{const r=await db('nutrisave_price_sync_runs?run_day=eq.'+day,'PATCH',{status,details,finished_at:new Date().toISOString()});if(!r.ok)throw Error('Cannot update run status');};
  try{
   const c=await fetchCatalog(key);
-  const details={count:c.products.length,requests:c.requests,total_pages:c.totalPages};
+  const details={count:c.products.length,requests:c.requests,total_pages:c.totalPages,next_page:c.complete?null:c.requests+1,priced_weighted:c.products.filter((p:any)=>p.price_cents>0&&p.pack_g>0).length};
   const r=await db('nutrisave_catalog_snapshots','POST',{request_count:c.requests,total_pages:c.totalPages,complete:c.complete,products:c.products});
   if(!r.ok)throw Error('Snapshot write failed');
   await finish(c.complete?'complete':'partial',details);
