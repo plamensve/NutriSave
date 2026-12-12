@@ -12,7 +12,8 @@ export function targets(p){
  return {bmr:Math.round(bmr),tdee:Math.round(tdee),bmi:Math.round(w/(h/100)**2*10)/10,kcal,protein,fat,carbs:Math.round((kcal-protein*4-fat*9)/4)};
 }
 export function normalizePlan(data, offers, opts){
- if(!data||!Array.isArray(data.products)||!Array.isArray(data.recipes)||!Array.isArray(data.days)||data.days.length!==7)throw Error('Invalid plan structure');
+ const duration=opts.duration??7;if(![7,14,30].includes(duration))throw Error('Invalid duration');
+ if(!data||!Array.isArray(data.products)||!Array.isArray(data.recipes)||!Array.isArray(data.days)||data.days.length!==duration)throw Error('Invalid plan structure');
  if(data.products.length>80||data.recipes.length>42)throw Error('Plan too large');
  const verified=new Map(offers.map(o=>[o.id,o])), products=new Map(), recipes=new Map(), needs=new Map();
  const text=(x,max=500)=>{if(typeof x!=='string'||!x.trim()||x.length>max)throw Error('Invalid text');return x.trim()};
@@ -20,6 +21,8 @@ export function normalizePlan(data, offers, opts){
  for(const raw of data.products){
   const id=text(raw.id,50);if(products.has(id))throw Error('Duplicate product');
   const o=verified.get(raw.offer_id);
+  if(raw.offer_id!=null&&!o)throw Error('Unknown offer ID');
+  if(opts.require_offers&&!o)throw Error('Ingredient lacks a verified catalog offer');
   const name=o?o.name:text(raw.name,150);
   const n=raw.nutrition_per_100g;
   if(!n)throw Error('Missing nutrients');
@@ -46,10 +49,10 @@ export function normalizePlan(data, offers, opts){
  for(const [id,grams] of needs){const p=products.get(id),o=p.offer,key=o?'offer:'+o.id:'unknown:'+id,prev=groups.get(key)||{key,name:p.name,store:o?.store||null,offer:o,used_g:0,required_g:0};prev.used_g+=grams;prev.required_g+=grams/p.edible_ratio;groups.set(key,prev);}
  const shopping=[...groups.values()].map(g=>{const o=g.offer;const packs=o?Math.ceil(g.required_g/o.pack_g-1e-9):null;return {...g,used_g:Math.round(g.used_g),required_g:Math.round(g.required_g),packs,remaining_g:o?Math.round(packs*o.pack_g-g.required_g):null,cost_cents:o?packs*o.price_cents:null};});
  const known=shopping.reduce((s,x)=>s+(x.cost_cents??0),0),missing=shopping.filter(x=>x.cost_cents===null).length;
- const avg=Object.fromEntries(['kcal','protein','carbs','fat','fiber'].map(k=>[k,Math.round(days.reduce((s,d)=>s+d.nutrition[k],0)/7)]));
+ const avg=Object.fromEntries(['kcal','protein','carbs','fat','fiber'].map(k=>[k,Math.round(days.reduce((s,d)=>s+d.nutrition[k],0)/duration)]));
  const warnings=[];
  if(missing)warnings.push('missing_prices');
  if(known>opts.budget*100)warnings.push('over_budget');
  if(days.some(d=>Math.abs(d.nutrition.kcal-opts.target.kcal)>opts.target.kcal*.1||d.nutrition.protein<opts.target.protein*.9))warnings.push('nutrition_deviation');
- return {products:[...products.values()].filter(p=>needs.has(p.id)),recipes:[...recipes.values()].filter(r=>seen.has(r.id)),days,shopping,avg,known_cost_cents:known,missing_prices:missing,warnings,target:opts.target,budget:opts.budget,week_start:opts.week_start,locale:opts.locale};
+ return {products:[...products.values()].filter(p=>needs.has(p.id)),recipes:[...recipes.values()].filter(r=>seen.has(r.id)),days,shopping,avg,known_cost_cents:known,missing_prices:missing,warnings,target:opts.target,budget:opts.budget,duration,week_start:opts.week_start,locale:opts.locale};
 }
